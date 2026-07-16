@@ -20,6 +20,79 @@ const today=()=>new Date().toISOString().slice(0,10);
 const days=(a,b)=>{if(!a||!b)return null;return Math.max(0,Math.round((new Date(b)-new Date(a))/864e5));};
 const money=n=>'₹'+(Number(n)||0).toLocaleString('en-IN',{maximumFractionDigits:0});
 
+/* Geography — multi-select checkbox group: Pan-India + all states/UTs.
+   Selecting "Pan-India" clears any specific states; selecting a specific
+   state clears "Pan-India" if it was set. Stored as an array of strings. */
+const GEOGRAPHY_OPTIONS=['Pan-India','Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand','Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh','Uttarakhand','West Bengal','Andaman & Nicobar Islands','Chandigarh','Dadra & Nagar Haveli and Daman & Diu','Delhi (NCT)','Jammu & Kashmir','Ladakh','Lakshadweep','Puducherry'];
+
+/* normalize legacy string values (pre multi-select) into an array */
+function normGeo(v){ if(Array.isArray(v))return v; return v?[v]:[]; }
+
+function geoPillsHTML(selected){
+ if(!selected||!selected.length)return `<span class="muted" style="font-size:12px;font-style:italic">No geography selected</span>`;
+ return selected.map(g=>`<span class="geo-pill">${esc(g)}</span>`).join('');
+}
+function geoGridHTML(id,selected){
+ return GEOGRAPHY_OPTIONS.map(o=>{
+  const checked=selected.includes(o);
+  return `<label class="chk-pill ${checked?'checked':''}"><input type="checkbox" data-geoid="${id}" value="${esc(o)}" ${checked?'checked':''}> ${esc(o)}</label>`;
+ }).join('');
+}
+/* Renders the pills row + checkbox grid for a geography field. `id` must be unique per instance on the page. */
+function geoFieldHTML(id,selected){
+ selected=normGeo(selected);
+ return `<div class="geo-pills" id="${id}_pills">${geoPillsHTML(selected)}</div><div class="chkgrid" id="${id}_grid">${geoGridHTML(id,selected)}</div>`;
+}
+/* Wires the checkboxes for a geography field. arrRef is the live array to mutate in place.
+   onUpdate (optional) fires after every change, e.g. to persist/save. */
+function wireGeoField(id,arrRef,onUpdate){
+ document.querySelectorAll(`#${id}_grid [data-geoid="${id}"]`).forEach(el=>{
+  el.onchange=()=>{
+   const v=el.value;
+   if(v==='Pan-India'){
+    arrRef.length=0;
+    if(el.checked)arrRef.push('Pan-India');
+   }else{
+    const piIdx=arrRef.indexOf('Pan-India');if(piIdx!==-1)arrRef.splice(piIdx,1);
+    const idx=arrRef.indexOf(v);
+    if(el.checked&&idx===-1)arrRef.push(v);
+    if(!el.checked&&idx!==-1)arrRef.splice(idx,1);
+   }
+   const grid=document.getElementById(id+'_grid');if(grid)grid.innerHTML=geoGridHTML(id,arrRef);
+   const pills=document.getElementById(id+'_pills');if(pills)pills.innerHTML=geoPillsHTML(arrRef);
+   wireGeoField(id,arrRef,onUpdate);
+   if(onUpdate)onUpdate();
+  };
+ });
+}
+
+/* Client Industry — checkboxes + Other (free text) */
+const INDUSTRY_OPTIONS=['Manufacturing','Energy','IT/Software','Government/PSU','Education','Healthcare','Retail','Banking/Finance','Real Estate','Infrastructure','FMCG','Automobile','Telecommunications','Hospitality','Logistics','CSR/Social Impact'];
+
+/* CSR — Social Goal checkboxes + Other (free text) */
+const CSR_SOCIAL_GOAL_OPTIONS=['Education','Health & Sanitation','Environmental Sustainability','Women Empowerment','Skill Development','Community Development','Rural Development','Disaster Relief','Sports & Culture','Livelihood Enhancement','Food & Nutrition','Animal Welfare'];
+
+/* Generic checkbox-group + "Other" text field, used by Industry and CSR Social Goal */
+function chkGroupHTML(name,selected,options){
+ selected=Array.isArray(selected)?selected:[];
+ const items=options.map(o=>{
+  const checked=selected.includes(o);
+  return `<label class="chk-pill ${checked?'checked':''}"><input type="checkbox" data-grp="${esc(name)}" value="${esc(o)}" ${checked?'checked':''}> ${esc(o)}</label>`;
+ }).join('');
+ return `<div class="chkgrid">${items}</div>`;
+}
+function wireChkGroup(name,arrRef){
+ document.querySelectorAll(`[data-grp="${name}"]`).forEach(el=>{
+  el.onchange=()=>{
+   const v=el.value;const idx=arrRef.indexOf(v);
+   if(el.checked&&idx===-1)arrRef.push(v);
+   if(!el.checked&&idx!==-1)arrRef.splice(idx,1);
+   const pill=el.closest('.chk-pill');if(pill)pill.classList.toggle('checked',el.checked);
+   save();
+  };
+ });
+}
+
 /* ================= 2. LOCAL CACHE (offline fallback) ================= */
 const LSKEY='briskolive_brd_workspace_v3';
 const SHEETKEY='briskolive_brd_sheets_url';
@@ -124,8 +197,6 @@ const QUALITY_DYNAMIC=[
  {id:'referenceChecks',label:'Reference Checks',type:'checkbox',types:['recruitment']},
  {id:'certification',label:'Certification Issued',type:'checkbox',types:['training']},
  {id:'postTrainingSupport',label:'Post-Training Support',type:'textarea',types:['training']},
- {id:'csrActCompliance',label:'CSR Act Compliance',type:'checkbox',types:['csr']},
- {id:'safeguarding',label:'Safeguarding Policy in Place',type:'checkbox',types:['csr']},
 ];
 
 /* ================= 6. UNIQUE SECTIONS PER TYPE ================= */
@@ -238,20 +309,11 @@ const UNIQUE_SECTIONS={
   ]}
  ],
  csr:[
-  {key:'csrObjective',title:'CSR Objective',desc:'Social goal, aligned SDG and impact theme.',items:[
-    {kind:'field',field:'objective',label:'Social Goal',type:'textarea'},
-    {kind:'field',field:'sdg',label:'Aligned SDG',type:'text'},
-    {kind:'field',field:'theme',label:'Impact Theme',type:'text'}
+  {key:'csrObjective',title:'CSR Objective',desc:'Social goal for this initiative.',items:[
+    {kind:'checkboxgroup',field:'socialGoals',label:'Social Goal',options:CSR_SOCIAL_GOAL_OPTIONS,otherField:'socialGoalOther'}
   ]},
   {key:'engagement',title:'Community Engagement',desc:'Approvals, partner NGOs and meetings.',items:[
     {kind:'table',field:'items',cols:[['approval','Approval',''],['ngo','Partner NGO',''],['meetingDate','Meeting Date','date']],addLabel:'Add engagement',blank:{approval:'',ngo:'',meetingDate:''}}
-  ]},
-  {key:'impact',title:'Impact Measurement',desc:'KPIs, data collection and reporting.',items:[
-    {kind:'table',field:'kpis',cols:[['kpi','KPI',''],['method','Data Collection Method',''],['frequency','Reporting Frequency','sel:Weekly,Monthly,Quarterly']],addLabel:'Add KPI',blank:{kpi:'',method:'',frequency:'Monthly'}}
-  ]},
-  {key:'sustainability',title:'Sustainability',desc:'Long-term impact and legacy plan.',items:[
-    {kind:'field',field:'longTerm',label:'Long-term Impact',type:'textarea'},
-    {kind:'field',field:'legacyPlan',label:'Legacy Plan',type:'textarea'}
   ]}
  ],
  fieldforce:[
@@ -282,6 +344,7 @@ const CORE=[
  {id:'commercials',num:9,title:'Commercials',group:'Plan — Finance'},
  {id:'reporting',num:10,title:'Reporting & Communication',group:'Plan — Comms'},
  {id:'assumptions',num:11,title:'Assumptions & Approvals',group:'Deliver & Close'},
+ {id:'checklist',num:12,title:'Completion Checklist',group:'Review & Submit'},
 ];
 
 /* ================= 8. PROJECT DATA MODEL ================= */
@@ -291,8 +354,8 @@ function newProjectData(type){
   id:uid(),type,sheetTab:T.sheetTab,
   createdDate:new Date().toISOString(),lastModified:new Date().toISOString(),createdBy:CURRENT_USER,approvalStatus:'Draft',approvalDate:'',
   lockedBy:'',lockTime:'',
-  overview:{name:'',client:'',oppId:'',geography:'',objective:T.presets.objective||'',background:''},
-  stakeholders:{industry:'',contacts:[],decisionMakers:'',approvalWorkflow:'',repeat:false},
+  overview:{name:'',client:'',oppId:'',geography:[],objective:T.presets.objective||''},
+  stakeholders:{industries:[],industryOther:'',contacts:[],decisionMakers:'',repeat:false},
   scope:{inScope:T.presets.inScope||'',outScope:'',dyn:{}},
   deliverables:[],
   timeline:{start:today(),end:'',milestones:[]},
@@ -302,11 +365,16 @@ function newProjectData(type){
   commercials:{totalValue:0,gp:0,pat:0,paymentTerms:'Milestone-based',paymentSchedule:[],securityDeposit:'None',workingCapital:'Client-funded'},
   reporting:{format:'Dashboard',frequency:'Weekly',content:'',clientContacts:[],briskContacts:[]},
   assumptions:{assumptions:[],constraints:[],clientObligations:'',briskObligations:'',successCriteria:'',approved:false,signature:''},
+  checklist:{completed:{}},
   unique:{}
  };
  (UNIQUE_SECTIONS[type]||[]).forEach(sec=>{
   data.unique[sec.key]={};
-  sec.items.forEach(it=>{ data.unique[sec.key][it.field]= it.kind==='table' ? [] : (it.type==='checkbox'?false:(it.type==='number'?0:'')); });
+  sec.items.forEach(it=>{
+   if(it.kind==='table'){ data.unique[sec.key][it.field]=[]; }
+   else if(it.kind==='checkboxgroup'){ data.unique[sec.key][it.field]=[]; if(it.otherField)data.unique[sec.key][it.otherField]=''; }
+   else{ data.unique[sec.key][it.field]= it.type==='checkbox'?false:(it.type==='number'?0:''); }
+  });
  });
  return data;
 }
@@ -322,9 +390,9 @@ function isLockedByOther(p){ return !!(p.lockedBy && p.lockedBy!==CURRENT_USER &
 /* ================= 9. NAV HELPERS (next/prev) ================= */
 function getAllSectionIds(p){
  if(!p)return CORE.map(s=>s.id);
- const coreIds=CORE.map(s=>s.id);
+ const coreIds=CORE.filter(s=>s.id!=='checklist').map(s=>s.id);
  const uniqIds=(UNIQUE_SECTIONS[p.type]||[]).map(s=>'uniq__'+s.key);
- return coreIds.concat(uniqIds);
+ return coreIds.concat(uniqIds).concat(['checklist']);
 }
 function getSectionIndex(allIds){const idx=allIds.indexOf(CUR);return idx!==-1?idx:0;}
 function goToNext(){const p=P();if(!p)return;const allIds=getAllSectionIds(p);const i=getSectionIndex(allIds);if(i<allIds.length-1){save();CUR=allIds[i+1];render();document.getElementById('main').scrollIntoView({behavior:'smooth',block:'start'});}}
@@ -387,20 +455,21 @@ function arrFor(p,key){
 
 /* ================= 11. SECTION RENDERERS ================= */
 const SECTION_RENDER={
- overview:p=>{const c=p.overview;return `
+ overview:p=>{const c=p.overview;c.geography=normGeo(c.geography);return `
   ${fld('Project Name','',tIn('ov_name',c.name,'e.g. Retail audit — North zone'))}
   <div class="g2">${fld('Client Name','',tIn('ov_client',c.client))}${fld('Opportunity ID','',tIn('ov_opp',c.oppId))}</div>
-  <div class="g2">${fld('Project Type','',sIn('ov_type',p.type,TORDER).replace('<select','<select disabled style="opacity:.7"'))}${fld('Geography','',tIn('ov_geo',c.geography,'e.g. Pan-India, 12 states'))}</div>
+  ${fld('Project Type','',sIn('ov_type',p.type,TORDER).replace('<select','<select disabled style="opacity:.7"'))}
+  ${fld('Geography','Select one or more states/UTs, or Pan-India',geoFieldHTML('ov_geo',c.geography))}
   ${fld('Objective / Purpose','',tArea('ov_obj',c.objective,3))}
-  ${fld('Background','',tArea('ov_bg',c.background,3))}
  `;},
- stakeholders:p=>{const c=p.stakeholders;return `
-  <div class="g2">${fld('Client Industry','',tIn('sh_ind',c.industry))}${`<div class="field">${cIn('sh_repeat',c.repeat,'Is this a repeat client?')}</div>`}</div>
+ stakeholders:p=>{const c=p.stakeholders;if(!Array.isArray(c.industries))c.industries=[];return `
+  <div class="field"><label>Client Industry</label>${chkGroupHTML('sh_ind',c.industries,INDUSTRY_OPTIONS)}</div>
+  ${fld('Other (please specify)','',tIn('sh_ind_other',c.industryOther))}
+  <div class="field">${cIn('sh_repeat',c.repeat,'Is this a repeat client?')}</div>
   <div class="subhead">Key points of contact</div>
   ${tableSec('top:contacts',c.contacts,[['name','Name',''],['role','Role',''],['email','Email',''],['phone','Phone','']],'Add contact',{name:'',role:'',email:'',phone:''})}
-  <div class="subhead">Decision & approval</div>
+  <div class="subhead">Decision-maker(s)</div>
   ${fld('Decision-Maker(s)','',tIn('sh_dm',c.decisionMakers))}
-  ${fld('Approval Workflow','',tArea('sh_wf',c.approvalWorkflow,3))}
  `;},
  scope:p=>{const c=p.scope;const dyns=SCOPE_DYNAMIC.filter(f=>f.types.includes(p.type));return `
   ${fld('In Scope','',tArea('sc_in',c.inScope,4))}
@@ -475,12 +544,36 @@ const SECTION_RENDER={
   <div class="subhead">BRD Approval</div>
   <div class="field">${cIn('as_approved',a.approved,'This BRD has been reviewed and approved')}</div>
   ${fld('Approver Signature / Name','',tIn('as_sig',a.signature))}
- `;}
+ `;},
+ checklist:p=>{
+  const rows=checklistRows(p);
+  const doneCount=rows.filter(r=>r.done).length;
+  return `<div class="checklist-summary"><div class="stat"><div class="l">Completed</div><div class="v" id="cl_donecount">${doneCount} / ${rows.length}</div><div class="s">manually marked complete</div></div></div>
+   ${rows.map(r=>`<div class="checklist-row"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;width:100%"><input type="checkbox" data-cl="${esc(r.id)}" ${r.done?'checked':''}><span class="cl-name">${esc(r.name)}${r.tag?`<span class="cl-tag">${esc(r.tag)}</span>`:''}</span></label></div>`).join('')}`;
+ }
 };
 
+/* Completion status for every core + type-specific section — checklist state is stored
+   per-project in p.checklist.completed (keyed by section id) and set manually by the user. */
+function checklistRows(p){
+ if(!p.checklist)p.checklist={completed:{}};
+ if(!p.checklist.completed)p.checklist.completed={};
+ const done=p.checklist.completed;
+ const rows=[];
+ CORE.forEach(s=>{
+  if(s.id==='checklist')return;
+  rows.push({id:s.id,name:`${s.num}. ${s.title}`,done:!!done[s.id],tag:''});
+ });
+ (UNIQUE_SECTIONS[p.type]||[]).forEach(sec=>{
+  const rid='uniq__'+sec.key;
+  rows.push({id:rid,name:sec.title,done:!!done[rid],tag:TYPES[p.type].name});
+ });
+ return rows;
+}
+
 const WIRE={
- overview:p=>{const c=p.overview;bind('ov_name',v=>c.name=v);bind('ov_client',v=>c.client=v);bind('ov_opp',v=>c.oppId=v);bind('ov_geo',v=>c.geography=v);bind('ov_obj',v=>c.objective=v);bind('ov_bg',v=>c.background=v);},
- stakeholders:p=>{const c=p.stakeholders;bind('sh_ind',v=>c.industry=v);bind('sh_dm',v=>c.decisionMakers=v);bind('sh_wf',v=>c.approvalWorkflow=v);const r=document.getElementById('sh_repeat');if(r)r.onchange=()=>{c.repeat=r.checked;save();};},
+ overview:p=>{const c=p.overview;bind('ov_name',v=>c.name=v);bind('ov_client',v=>c.client=v);bind('ov_opp',v=>c.oppId=v);bind('ov_obj',v=>c.objective=v);c.geography=normGeo(c.geography);wireGeoField('ov_geo',c.geography,save);},
+ stakeholders:p=>{const c=p.stakeholders;if(!Array.isArray(c.industries))c.industries=[];wireChkGroup('sh_ind',c.industries);bind('sh_ind_other',v=>c.industryOther=v);bind('sh_dm',v=>c.decisionMakers=v);const r=document.getElementById('sh_repeat');if(r)r.onchange=()=>{c.repeat=r.checked;save();};},
  scope:p=>{const c=p.scope;bind('sc_in',v=>c.inScope=v);bind('sc_out',v=>c.outScope=v);wireDyn(SCOPE_DYNAMIC,p.type,c.dyn);},
  deliverables:()=>{},
  timeline:p=>{const t=p.timeline;bind('tl_start',v=>{t.start=v;renderSection(p);});bind('tl_end',v=>{t.end=v;renderSection(p);});},
@@ -489,7 +582,20 @@ const WIRE={
  risk:p=>{bind('rk_cont',v=>p.risk.contingency=v);},
  commercials:p=>{const c=p.commercials;bind('cm_val',v=>c.totalValue=+v||0);bind('cm_gp',v=>c.gp=+v||0);bind('cm_pat',v=>c.pat=+v||0);bind('cm_terms',v=>c.paymentTerms=v);bind('cm_sd',v=>c.securityDeposit=v);bind('cm_wc',v=>c.workingCapital=v);},
  reporting:p=>{const r=p.reporting;bind('rp_fmt',v=>r.format=v);bind('rp_freq',v=>r.frequency=v);bind('rp_content',v=>r.content=v);},
- assumptions:p=>{const a=p.assumptions;bind('as_client',v=>a.clientObligations=v);bind('as_bo',v=>a.briskObligations=v);bind('as_success',v=>a.successCriteria=v);bind('as_sig',v=>a.signature=v);const ap=document.getElementById('as_approved');if(ap)ap.onchange=()=>{a.approved=ap.checked;if(a.approved){p.approvalStatus='Approved';p.approvalDate=today();}else{p.approvalStatus='Draft';p.approvalDate='';}save();};}
+ assumptions:p=>{const a=p.assumptions;bind('as_client',v=>a.clientObligations=v);bind('as_bo',v=>a.briskObligations=v);bind('as_success',v=>a.successCriteria=v);bind('as_sig',v=>a.signature=v);const ap=document.getElementById('as_approved');if(ap)ap.onchange=()=>{a.approved=ap.checked;if(a.approved){p.approvalStatus='Approved';p.approvalDate=today();}else{p.approvalStatus='Draft';p.approvalDate='';}save();};},
+ checklist:p=>{
+  if(!p.checklist)p.checklist={completed:{}};
+  if(!p.checklist.completed)p.checklist.completed={};
+  document.querySelectorAll('[data-cl]').forEach(el=>{
+   el.onchange=()=>{
+    p.checklist.completed[el.dataset.cl]=el.checked;
+    save();
+    const rows=checklistRows(p);
+    const doneCount=rows.filter(r=>r.done).length;
+    const cnt=document.getElementById('cl_donecount');if(cnt)cnt.textContent=doneCount+' / '+rows.length;
+   };
+  });
+ }
 };
 function wireDyn(list,type,store){
  list.filter(f=>f.types.includes(type)).forEach(f=>{
@@ -508,6 +614,12 @@ function renderUniqueSection(p,sec){
    if(!Array.isArray(store[it.field]))store[it.field]=[];
    return tableSec(`uniq:${sec.key}:${it.field}`,store[it.field],it.cols,it.addLabel,it.blank);
   }
+  if(it.kind==='checkboxgroup'){
+   if(!Array.isArray(store[it.field]))store[it.field]=[];
+   const name=`u_${sec.key}_${it.field}`;
+   return `<div class="field"><label>${esc(it.label)}</label>${chkGroupHTML(name,store[it.field],it.options)}</div>
+    ${fld('Other (please specify)','',tIn(name+'_other',store[it.otherField]))}`;
+  }
   return renderSimpleField(`u_${sec.key}_${it.field}`,{label:it.label,type:it.type,options:it.options},store[it.field]);
  }).join('');
 }
@@ -515,6 +627,13 @@ function wireUniqueSection(p,sec){
  const store=p.unique[sec.key]||(p.unique[sec.key]={});
  sec.items.forEach(it=>{
   if(it.kind==='table')return;
+  if(it.kind==='checkboxgroup'){
+   if(!Array.isArray(store[it.field]))store[it.field]=[];
+   const name=`u_${sec.key}_${it.field}`;
+   wireChkGroup(name,store[it.field]);
+   bind(name+'_other',v=>{store[it.otherField]=v;});
+   return;
+  }
   const id=`u_${sec.key}_${it.field}`;const el=document.getElementById(id);if(!el)return;
   if(it.type==='checkbox'){el.onchange=()=>{store[it.field]=el.checked;save();};}
   else{const h=()=>{store[it.field]=it.type==='number'?(+el.value||0):el.value;save();};el.oninput=h;el.onchange=h;}
@@ -702,6 +821,7 @@ function modal(editData){
  const m=document.getElementById('modal');
  const isEdit=!!editData;
  const p=isEdit?editData:null;
+ const modalGeo=isEdit?normGeo(p.overview.geography).slice():[];
 
  m.innerHTML=`<div class="scrim" id="scrim"><div class="modal">
   <div class="modal-h"><h2>${isEdit?'Edit BRD Details':'New BRD'}</h2><p>${isEdit?'Update the basic project details. Deeper sections are edited inline in the workspace while your lock is held.':'Pick a project type — the workspace pre-fills the objective, scope and any type-specific sections.'}</p></div>
@@ -709,10 +829,13 @@ function modal(editData){
    ${isEdit?'':`<div class="field"><label>Project type</label><div class="typegrid" id="tg">${TORDER.map(k=>`<button type="button" class="tc ${k===draftType?'on':''}" data-t="${k}"><div class="tn">${esc(TYPES[k].name)}</div><div class="td">${esc(TYPES[k].desc)}</div></button>`).join('')}</div></div>`}
    <div class="field"><label>Project Name</label><input id="m_name" value="${isEdit?esc(p.overview.name):''}" placeholder="e.g. North Zone Retail Audit"></div>
    <div class="g2"><div class="field"><label>Client Name</label><input id="m_client" value="${isEdit?esc(p.overview.client):''}"></div><div class="field"><label>Opportunity ID</label><input id="m_opp" value="${isEdit?esc(p.overview.oppId):''}"></div></div>
-   <div class="g2"><div class="field"><label>Geography</label><input id="m_geo" value="${isEdit?esc(p.overview.geography):''}" placeholder="e.g. Pan-India, 12 states"></div><div class="field"><label>Start Date</label><input id="m_start" type="date" value="${isEdit?esc(p.timeline.start):today()}"></div></div>
+   <div class="field"><label>Geography</label>${geoFieldHTML('m_geo',modalGeo)}</div>
+   <div class="field"><label>Start Date</label><input id="m_start" type="date" value="${isEdit?esc(p.timeline.start):today()}"></div>
   </div>
   <div class="modal-f"><button class="btn" id="mCancel">${isEdit?'Close (keep editing inline)':'Cancel'}</button><button class="btn btn-pri" id="mSave">${isEdit?'Update BRD':'Create BRD'}</button></div>
  </div></div>`;
+
+ wireGeoField('m_geo',modalGeo,null);
 
  const close=()=>m.innerHTML='';
  document.getElementById('scrim').onclick=e=>{if(e.target.id==='scrim')close();};
@@ -726,7 +849,7 @@ function modal(editData){
    p.overview.name=g('m_name')||'Untitled BRD';
    p.overview.client=g('m_client');
    p.overview.oppId=g('m_opp');
-   p.overview.geography=g('m_geo');
+   p.overview.geography=modalGeo.slice();
    p.timeline.start=g('m_start')||today();
    close();
    finishEdit();
@@ -735,7 +858,7 @@ function modal(editData){
    data.overview.name=g('m_name')||'Untitled BRD';
    data.overview.client=g('m_client');
    data.overview.oppId=g('m_opp');
-   data.overview.geography=g('m_geo');
+   data.overview.geography=modalGeo.slice();
    data.timeline.start=g('m_start')||today();
    DB.projects.push(data);DB.active=data.id;DB.view='work';CUR='overview';EDIT_SESSION=data.id;
    save();close();render();
@@ -874,13 +997,15 @@ function handleLock(data, locking){
 }
 
 /* ================= 18. GOOGLE SHEETS I/O (FIXED) ================= */
-const COMMON_HEADERS=['Project ID','Project Name','Client Name','Opportunity ID','Project Type','Geography','Objective','Background','In Scope','Out of Scope','Start Date','End Date','Total Duration','Key Contacts','Decision Makers','Deliverables','Resources Required','Quality Standards','Risks','Total Project Value','Gross Profit %','Profit After Tax %','Payment Terms','Working Capital','Reporting Format','Reporting Frequency','Assumptions','Constraints','Success Criteria','Approval Status','Approval Date','Created Date','Last Modified'];
+const COMMON_HEADERS=['Project ID','Project Name','Client Name','Opportunity ID','Project Type','Geography','Client Industry','Objective','In Scope','Out of Scope','Start Date','End Date','Total Duration','Key Contacts','Decision Makers','Deliverables','Resources Required','Quality Standards','Risks','Total Project Value','Gross Profit %','Profit After Tax %','Payment Terms','Working Capital','Reporting Format','Reporting Frequency','Assumptions','Constraints','Success Criteria','Approval Status','Approval Date','Created Date','Last Modified'];
 const FULL_HEADERS=COMMON_HEADERS.concat(['Locked By','Lock Time','Project JSON']);
 
 function buildRow(p){
  const c=p.overview,t=p.timeline;
  const summary=[
-  p.id,c.name,c.client,c.oppId,TYPES[p.type].name,c.geography,c.objective,c.background,
+  p.id,c.name,c.client,c.oppId,TYPES[p.type].name,normGeo(c.geography).join('; '),
+  [...(p.stakeholders.industries||[]),p.stakeholders.industryOther].filter(Boolean).join('; '),
+  c.objective,
   p.scope.inScope,p.scope.outScope,t.start,t.end,(days(t.start,t.end)!=null?days(t.start,t.end)+' days':''),
   p.stakeholders.contacts.map(x=>x.name).filter(Boolean).join('; '),p.stakeholders.decisionMakers,
   p.deliverables.map(x=>x.name).filter(Boolean).join('; '),
@@ -909,9 +1034,8 @@ function convertSheetToProject(item){
   proj.overview.name=item['Project Name']||'';
   proj.overview.client=item['Client Name']||'';
   proj.overview.oppId=item['Opportunity ID']||'';
-  proj.overview.geography=item['Geography']||'';
+  proj.overview.geography=(item['Geography']||'').split(';').map(s=>s.trim()).filter(Boolean);
   proj.overview.objective=item['Objective']||'';
-  proj.overview.background=item['Background']||'';
   proj.scope.inScope=item['In Scope']||'';
   proj.scope.outScope=item['Out of Scope']||'';
   proj.timeline.start=item['Start Date']||today();
@@ -923,6 +1047,10 @@ function convertSheetToProject(item){
   proj.createdDate=item['Created Date']||new Date().toISOString();
   proj.lastModified=item['Last Modified']||new Date().toISOString();
  }
+ // normalize records created before this update (geography as string, no checklist store)
+ if(proj.overview)proj.overview.geography=normGeo(proj.overview.geography);
+ if(!proj.checklist)proj.checklist={completed:{}};
+ if(!proj.checklist.completed)proj.checklist.completed={};
  proj.sheetTab=item.sheetTab;
  proj.lockedBy=item['Locked By']||'';
  proj.lockTime=item['Lock Time']||'';
@@ -1041,10 +1169,17 @@ function reportHTML(p){
   const store=p.unique[sec.key]||{};
   const parts=sec.items.map(it=>{
    if(it.kind==='table'){const rows=store[it.field]||[];return tb(rows.map(r=>`<tr>${it.cols.map(c=>`<td>${esc(r[c[0]])||'—'}</td>`).join('')}</tr>`),it.cols.map(c=>c[1]));}
+   if(it.kind==='checkboxgroup'){
+    const vals=(store[it.field]||[]).slice();
+    if(store[it.otherField])vals.push(store[it.otherField]);
+    return `<p><span class="rlabel">${esc(it.label)}. </span>${vals.length?esc(vals.join(', ')):'<span class="muted">—</span>'}</p>`;
+   }
    return `<p><span class="rlabel">${esc(it.label)}. </span>${it.type==='checkbox'?(store[it.field]?'Yes':'No'):(esc(store[it.field])||'<span class="muted">—</span>')}</p>`;
   }).join('');
   return `<h3>${esc(sec.title)}</h3>${parts}`;
  }).join('');
+ const clRows=checklistRows(p);
+ const clHTML=`<p>${clRows.map(r=>`${r.done?'☑':'☐'} ${esc(r.name)}`).join('<br>')}</p>`;
  return `<div id="reportBar" style="display:flex;gap:8px;margin-bottom:14px">
    <button class="btn btn-sm" onclick="DB.view='work';save();render()">← Back to editing</button>
    <button class="btn btn-sm" onclick="window.print()">Print / save as PDF</button>
@@ -1055,11 +1190,11 @@ function reportHTML(p){
   <div class="rmeta"><span><b>Client:</b> ${esc(c.client)||'—'}</span><span><b>Opportunity:</b> ${esc(c.oppId)||'—'}</span><span><b>Dates:</b> ${esc(t.start)||'—'} → ${esc(t.end)||'—'}</span><span><b>Status:</b> ${esc(p.approvalStatus)}</span></div>
 
   <h2>1. Project Overview</h2>
-  <p><span class="rlabel">Geography. </span>${esc(c.geography)||'<span class="muted">—</span>'}</p>
+  <p><span class="rlabel">Geography. </span>${(normGeo(c.geography).length)?esc(normGeo(c.geography).join(', ')):'<span class="muted">—</span>'}</p>
   <p><span class="rlabel">Objective. </span>${esc(c.objective)||'<span class="muted">—</span>'}</p>
-  <p><span class="rlabel">Background. </span>${esc(c.background)||'<span class="muted">—</span>'}</p>
 
   <h2>2. Client & Stakeholders</h2>
+  <p><span class="rlabel">Industry. </span>${[...(p.stakeholders.industries||[]),p.stakeholders.industryOther].filter(Boolean).join(', ')||'<span class="muted">—</span>'}</p>
   ${tb(p.stakeholders.contacts.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.role)}</td><td>${esc(s.email)}</td><td>${esc(s.phone)}</td></tr>`),['Name','Role','Email','Phone'])}
   <p><span class="rlabel">Decision-maker(s). </span>${esc(p.stakeholders.decisionMakers)||'<span class="muted">—</span>'}</p>
 
@@ -1097,6 +1232,9 @@ function reportHTML(p){
   ${tb(p.assumptions.constraints.map(x=>`<tr><td>${esc(x.text)}</td></tr>`),['Constraint'])}
   <p><span class="rlabel">Success criteria. </span>${esc(p.assumptions.successCriteria)||'<span class="muted">—</span>'}</p>
   <p><span class="rlabel">Approval. </span>${p.assumptions.approved?`Approved by ${esc(p.assumptions.signature)||'—'} on ${esc(p.approvalDate)}`:'Not yet approved'}</p>
+
+  <h2>12. Completion Checklist</h2>
+  ${clHTML}
  </div>`;
 }
 
